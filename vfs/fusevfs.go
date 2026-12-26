@@ -37,6 +37,7 @@ import (
 const helpFilename = "README.md"
 const databaseFilename = ".database"
 const filesDir = "files"
+const exactFilesDir = "exactly-matching-files"
 
 const tagsDir = "tags"
 const tagsDirHelp = `Tags Directories
@@ -53,6 +54,11 @@ Descend the tag directories to hone in on the files you want:
     edam_blanc.14  funghi.11  margherita.7  mushroom  pino_cheddar.12  tomato  wine
     $ ls cheese/tomato
     margherita.7
+
+Each tag directory has a 'files' directory, containing every file with the tags
+in the path, and an 'exactly-matching-files' directory, containing only those
+that have no other tags. Tags that are merely implied by the tags in the path are
+not counted as other tags.
 
 The tags directory also allows some operations to be performed:
 
@@ -596,7 +602,7 @@ func (vfs FuseVfs) linkNameToFileId(tx *storage.Tx, name string) entities.FileId
 }
 
 func (vfs FuseVfs) isFilesDirEntry(path []string) bool {
-	return len(path) > 1 && path[len(path)-2] == filesDir
+	return len(path) > 1 && isFilesDirName(path[len(path)-2])
 }
 
 func (vfs FuseVfs) topFiles() ([]fuse.DirEntry, fuse.Status) {
@@ -632,7 +638,7 @@ func (vfs FuseVfs) tagDirectories(tx *storage.Tx) ([]fuse.DirEntry, fuse.Status)
 
 		tagName := escape(tag.Name)
 
-		if tagName == filesDir {
+		if isFilesDirName(tagName) {
 			continue
 		}
 
@@ -714,7 +720,7 @@ func (vfs FuseVfs) getTaggedEntryAttr(path []string) (*fuse.Attr, fuse.Status) {
 
 	name := path[len(path)-1]
 
-	if name == filesDir {
+	if isFilesDirName(name) {
 		return vfs.getFilesAttr(path)
 	}
 
@@ -861,8 +867,11 @@ func (vfs FuseVfs) openTaggedEntryDir(tx *storage.Tx, path []string) ([]fuse.Dir
 
 	lastPathElement := path[len(path)-1]
 
-	if lastPathElement == filesDir {
+	switch lastPathElement {
+	case filesDir:
 		return vfs.openTaggedEntryFilesDir(tx, path[:len(path)-1])
+	case exactFilesDir:
+		return vfs.openTaggedEntryExactFilesDir(tx, path[:len(path)-1])
 	}
 
 	expression := pathToExpression(path)
@@ -909,7 +918,7 @@ func (vfs FuseVfs) openTaggedEntryDir(tx *storage.Tx, path []string) ([]fuse.Dir
 
 		tagName = escape(tagName)
 
-		if tagName == filesDir {
+		if isFilesDirName(tagName) {
 			continue
 		}
 
@@ -931,6 +940,7 @@ func (vfs FuseVfs) openTaggedEntryDir(tx *storage.Tx, path []string) ([]fuse.Dir
 	}
 
 	entries = append(entries, fuse.DirEntry{Name: filesDir, Mode: fuse.S_IFDIR | 0755})
+	entries = append(entries, fuse.DirEntry{Name: exactFilesDir, Mode: fuse.S_IFDIR | 0755})
 
 	return entries, fuse.OK
 }
@@ -948,6 +958,45 @@ func (vfs FuseVfs) openTaggedEntryFilesDir(tx *storage.Tx, path []string) ([]fus
 	entries := make([]fuse.DirEntry, 0, len(files))
 
 	for _, file := range files {
+		linkName := vfs.getLinkName(file)
+		entries = append(entries, fuse.DirEntry{Name: linkName, Mode: fuse.S_IFLNK})
+	}
+
+	return entries, fuse.OK
+}
+
+func (vfs FuseVfs) openTaggedEntryExactFilesDir(tx *storage.Tx, path []string) ([]fuse.DirEntry, fuse.Status) {
+	log.Infof(2, "BEGIN openTaggedEntryExactFilesDir(%v)", path)
+	defer log.Infof(2, "END openTaggedEntryExactFilesDir(%v)", path)
+
+	expression := pathToExpression(path)
+	files, err := vfs.store.FilesForQuery(tx, expression, "", false, false, "name")
+	if err != nil {
+		log.Fatalf("could not query files: %v", err)
+	}
+
+	pathPairs, err := vfs.pathToTagIdValueIdPairs(tx, path)
+	if err != nil {
+		log.Fatalf("could not look up path tags: %v", err)
+	}
+
+	implications, err := vfs.store.Implications(tx)
+	if err != nil {
+		log.Fatalf("could not retrieve implications: %v", err)
+	}
+
+	entries := make([]fuse.DirEntry, 0, len(files))
+	for _, file := range files {
+		// implied tags need not be checked as they can only come from the explicit ones
+		fileTags, err := vfs.store.FileTagsByFileId(tx, file.Id, true)
+		if err != nil {
+			log.Fatalf("could not retrieve file-tags for file '%v': %v", file.Id, err)
+		}
+
+		if !hasOnlyPathTags(fileTags.ToTagIdValueIdPairs(), pathPairs, implications) {
+			continue
+		}
+
 		linkName := vfs.getLinkName(file)
 		entries = append(entries, fuse.DirEntry{Name: linkName, Mode: fuse.S_IFLNK})
 	}
@@ -1057,6 +1106,44 @@ func (vfs FuseVfs) tagNamesToIds(tx *storage.Tx, tagNames []string) (entities.Ta
 	}
 
 	return tagIds, nil
+}
+
+// Retrieves the tag and value pairs for the tag directory at path. The value ID is zero for a tag without a value.
+// Tags and values that do not exist are omitted.
+func (vfs FuseVfs) pathToTagIdValueIdPairs(tx *storage.Tx, path []string) (entities.TagIdValueIdPairs, error) {
+	pairs := make(entities.TagIdValueIdPairs, 0, len(path))
+
+	for index, element := range path {
+		if element[0] == '=' {
+			continue // handled along with the tag
+		}
+
+		tagName := unescape(element)
+		tag, err := vfs.store.TagByName(tx, tagName)
+		if err != nil {
+			return nil, fmt.Errorf("could not retrieve tag '%v': %v", tagName, err)
+		}
+		if tag == nil {
+			continue
+		}
+
+		valueName := ""
+		if index+1 < len(path) && path[index+1][0] == '=' {
+			valueName = unescape(path[index+1][1:])
+		}
+
+		value, err := vfs.store.ValueByName(tx, valueName)
+		if err != nil {
+			return nil, fmt.Errorf("could not retrieve value '%v': %v", valueName, err)
+		}
+		if value == nil {
+			continue
+		}
+
+		pairs = append(pairs, entities.TagIdValueIdPair{tag.Id, value.Id})
+	}
+
+	return pairs, nil
 }
 
 func (vfs FuseVfs) tagValueNamesForFiles(tx *storage.Tx, tagName string, files entities.Files) ([]string, error) {
@@ -1221,7 +1308,7 @@ func isTagListed(tagName string, pathTagNames []string, implications entities.Im
 			continue
 		}
 
-		if escape(implication.ImpliedTag.Name) == filesDir {
+		if isFilesDirName(escape(implication.ImpliedTag.Name)) {
 			continue // never listed in the VFS
 		}
 
@@ -1231,6 +1318,72 @@ func isTagListed(tagName string, pathTagNames []string, implications entities.Im
 	}
 
 	return true
+}
+
+// Determines whether a file, given the tags explicitly applied to it, has no tags beyond those in pathPairs. Tags
+// that are implied by the file's path tags are not considered to be additional.
+func hasOnlyPathTags(filePairs, pathPairs entities.TagIdValueIdPairs, implications entities.Implications) bool {
+	accepted := make(entities.TagIdValueIdPairs, 0, len(filePairs))
+	for _, pair := range filePairs {
+		if isPathTag(pair, pathPairs) {
+			accepted = append(accepted, pair)
+		}
+	}
+
+	// WARN: this cannot use 'range' as accepted is expanded within the loop
+	for index := 0; index < len(accepted); index++ {
+		for _, implication := range implications {
+			implyingPair := implication.ImplyingTagValuePair()
+
+			if implyingPair.TagId != accepted[index].TagId {
+				continue
+			}
+
+			if implyingPair.ValueId != 0 && implyingPair.ValueId != accepted[index].ValueId {
+				continue
+			}
+
+			if impliedPair := implication.ImpliedTagValuePair(); !containsPair(accepted, impliedPair) {
+				accepted = append(accepted, impliedPair)
+			}
+		}
+	}
+
+	for _, pair := range filePairs {
+		if !containsPair(accepted, pair) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// Determines whether the tag and value pair is covered by those of a tag directory's path. Where the path has the tag
+// without a value then any value is covered, otherwise only the values in the path are.
+func isPathTag(pair entities.TagIdValueIdPair, pathPairs entities.TagIdValueIdPairs) bool {
+	tagInPath, valueInPath := false, false
+
+	for _, pathPair := range pathPairs {
+		if pathPair.TagId != pair.TagId {
+			continue
+		}
+
+		if pair.ValueId == 0 || pathPair.ValueId == pair.ValueId {
+			return true
+		}
+
+		tagInPath = true
+		if pathPair.ValueId != 0 {
+			valueInPath = true
+		}
+	}
+
+	return tagInPath && !valueInPath
+}
+
+// Determines whether the name is one of those reserved for the directories that contain a tag directory's files.
+func isFilesDirName(name string) bool {
+	return name == filesDir || name == exactFilesDir
 }
 
 func fileIdToAscii(fileId entities.FileId) string {
@@ -1255,6 +1408,16 @@ func containsTag(tags entities.Tags, tagName string) bool {
 func containsString(values []string, value string) bool {
 	for _, v := range values {
 		if v == value {
+			return true
+		}
+	}
+
+	return false
+}
+
+func containsPair(pairs entities.TagIdValueIdPairs, pair entities.TagIdValueIdPair) bool {
+	for _, p := range pairs {
+		if p == pair {
 			return true
 		}
 	}

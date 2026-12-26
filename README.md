@@ -139,6 +139,7 @@ v0.8.0 (in development)
   * Fixes to Zsh completion -- thanks to [taiyu-len](https://github.com/taiyu-len) and [Shadoukan](https://github.com/Shadoukan)
   * New `map-name` subcommand sets the name used for a file's symbolic links in the virtual filesystem
   * Tags that imply other tags are only listed in the virtual filesystem within the directories of the tags they imply
+  * Tag directories in the virtual filesystem now have an `exactly-matching-files` directory, alongside `files`, which lists only the files without any additional tags
 
 v0.7.5
 ------

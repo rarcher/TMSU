@@ -9,6 +9,7 @@ tmsu tag /tmp/tmsu/file1 aubergine                          >|/tmp/tmsu/stdout 2
 
 tmsu map-name /tmp/tmsu/file1 "purple/vegetable"            >>/tmp/tmsu/stdout 2>>/tmp/tmsu/stderr
 tmsu map-name /tmp/tmsu/file1 files                         >>/tmp/tmsu/stdout 2>>/tmp/tmsu/stderr
+tmsu map-name /tmp/tmsu/file1 exactly-matching-files        >>/tmp/tmsu/stdout 2>>/tmp/tmsu/stderr
 
 # verify
 
@@ -18,6 +19,7 @@ diff /tmp/tmsu/stderr - <<EOF
 tmsu: new tag 'aubergine'
 tmsu: /tmp/tmsu/file1: could not set name map to 'purple/vegetable': name map cannot contain '/'
 tmsu: /tmp/tmsu/file1: could not set name map to 'files': name map cannot be 'files'
+tmsu: /tmp/tmsu/file1: could not set name map to 'exactly-matching-files': name map cannot be 'exactly-matching-files'
 EOF
 if [[ $? -ne 0 ]]; then
     exit 1

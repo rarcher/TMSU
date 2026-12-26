@@ -149,6 +149,72 @@ func TestImplicationsFromPathTagValues(test *testing.T) {
 	}
 }
 
+func TestHasOnlyPathTags(test *testing.T) {
+	// set-up
+
+	const music, mp3, audio, year, nineties = 1, 2, 3, 4, 5
+	const y1990, y1991 = 1, 2
+
+	implications := entities.Implications{implication(mp3, "mp3", 0, "", music, "music", 0, ""),
+		implication(music, "music", 0, "", audio, "audio", 0, ""),
+		implication(year, "year", y1990, "1990", nineties, "nineties", 0, "")}
+
+	type pairs = entities.TagIdValueIdPairs
+
+	cases := []struct {
+		description string
+		filePairs   pairs
+		pathPairs   pairs
+		expected    bool
+	}{
+		{"same tag", pairs{{music, 0}}, pairs{{music, 0}}, true},
+		{"same tags in another order", pairs{{music, 0}, {year, y1991}}, pairs{{year, y1991}, {music, 0}}, true},
+		{"additional tag", pairs{{music, 0}, {nineties, 0}}, pairs{{music, 0}}, false},
+		{"any value where path has none", pairs{{year, y1991}}, pairs{{year, 0}}, true},
+		{"several values where path has none", pairs{{year, y1990}, {year, y1991}}, pairs{{year, 0}}, true},
+		{"additional value", pairs{{year, y1990}, {year, y1991}}, pairs{{year, y1990}}, false},
+		{"additional value where path repeats tag", pairs{{year, y1990}, {year, y1991}}, pairs{{year, 0}, {year, y1990}}, false},
+		{"both values in path", pairs{{year, y1990}, {year, y1991}}, pairs{{year, y1990}, {year, y1991}}, true},
+		{"tag also applied without value", pairs{{year, 0}, {year, y1991}}, pairs{{year, y1991}}, true},
+		{"path tag is implied by an additional tag", pairs{{mp3, 0}}, pairs{{music, 0}}, false},
+		{"explicit tag is implied by path tag", pairs{{mp3, 0}, {music, 0}}, pairs{{mp3, 0}}, true},
+		{"explicit tag is transitively implied by path tag", pairs{{mp3, 0}, {audio, 0}}, pairs{{mp3, 0}}, true},
+		{"explicit tag is implied by path value", pairs{{year, y1990}, {nineties, 0}}, pairs{{year, y1990}}, true},
+		{"explicit tag is implied by another value", pairs{{year, y1991}, {nineties, 0}}, pairs{{year, y1991}}, false},
+		{"no path tags", pairs{{music, 0}}, pairs{}, false},
+	}
+
+	for _, c := range cases {
+		// test
+
+		actual := hasOnlyPathTags(c.filePairs, c.pathPairs, implications)
+
+		// validate
+
+		if actual != c.expected {
+			test.Errorf("%v: expected %v but was %v", c.description, c.expected, actual)
+		}
+	}
+}
+
+func TestTagImplyingReservedNameListed(test *testing.T) {
+	for _, name := range []string{filesDir, exactFilesDir} {
+		// set-up
+
+		implications := entities.Implications{implication(1, "mp3", 0, "", 2, name, 0, "")}
+
+		// test
+
+		listed := isTagListed("mp3", pathToTagNames([]string{}, implications), implications)
+
+		// validate
+
+		if !listed {
+			test.Fatalf("Tag was hidden as it implies '%v', which is itself never listed", name)
+		}
+	}
+}
+
 // unexported
 
 func implication(tagId entities.TagId, tagName string, valueId entities.ValueId, valueName string,

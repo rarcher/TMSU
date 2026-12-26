@@ -101,8 +101,8 @@ func ValidateFileNameMap(nameMap string) error {
 		return fmt.Errorf("name map cannot be empty")
 	case ".", "..":
 		return fmt.Errorf("name map cannot be '.' or '..'") // cannot be used in the VFS
-	case "files":
-		return fmt.Errorf("name map cannot be 'files'") // used in the VFS
+	case "files", "exactly-matching-files":
+		return fmt.Errorf("name map cannot be '%v'", nameMap) // used in the VFS
 	}
 
 	if len(nameMap) > 255 {

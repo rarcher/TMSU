@@ -58,7 +58,7 @@ func TestValidFileNameMap(test *testing.T) {
 func TestInvalidFileNameMap(test *testing.T) {
 	// set-up
 
-	nameMaps := []string{"", ".", "..", "files", "a/b", "/", "a\x00b", strings.Repeat("x", 256),
+	nameMaps := []string{"", ".", "..", "files", "exactly-matching-files", "a/b", "/", "a\x00b", strings.Repeat("x", 256),
 		"mountain.7.jpg", "mountain.7", "mountain.7.", ".7", ".7.jpg", "mountain.007.jpg", "mountain.0.jpg",
 		"archive.tar.7.gz", "Report v1.2.pdf", "Holiday.Aug.2024"}
 

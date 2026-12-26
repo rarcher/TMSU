@@ -35,7 +35,7 @@ var MapNameCommand = Command{
 
 By default the symbolic links in the virtual filesystem are named after the file they point to, with the file's identifier added before the extension. When a file has a name map, NAME is used exactly as given instead.
 
-A NAME can only be used by one file. It cannot contain a slash, cannot be longer than 255 bytes and cannot be one of the names reserved by the virtual filesystem: '.', '..' and 'files'.
+A NAME can only be used by one file. It cannot contain a slash, cannot be longer than 255 bytes and cannot be one of the names reserved by the virtual filesystem: '.', '..', 'files' and 'exactly-matching-files'.
 
 NAME also cannot end with a number after a dot, whether or not an extension follows, e.g. 'mountain.7' or 'mountain.7.jpg', as the virtual filesystem uses names of this form for files without a name map.
 
